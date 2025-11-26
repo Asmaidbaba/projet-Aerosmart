@@ -1,0 +1,136 @@
+version: '3.8'
+
+services:
+  # Service Booking (Flask)
+  booking-service:
+    build:
+      context: ./booking_services
+      dockerfile: Dockerfile
+    container_name: aerosmart-booking
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_APP=app.py
+      - FLASK_ENV=production
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT:-28391}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - SECRET_KEY=${SECRET_KEY:-default-secret-key}
+      - PASSENGER_SERVICE_URL=http://passenger-service:9090/passenger
+    networks:
+      - aerosmart-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Service Weather - CORRIGÉ
+  weather-service:
+    build:
+      context: ./Weather-service
+      dockerfile: Dockerfile
+    container_name: aerosmart-weather
+    ports:
+      - "8080:8080"
+    environment:
+      - FLASK_APP=app.py
+      - FLASK_ENV=production
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT:-28391}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - SECRET_KEY=${SECRET_KEY:-default-secret-key}
+    networks:
+      - aerosmart-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Service Passager (Spring Boot)
+  passenger-service:
+    build:
+      context: ./passager-service/aerosmart-backend
+      dockerfile: Dockerfile
+    container_name: aerosmart-passenger
+    ports:
+      - "9090:9090"
+    environment:
+      - SPRING_PROFILES_ACTIVE=production
+      - SPRING_DATASOURCE_URL=${PASSENGER_DB_URL}
+      - SPRING_DATASOURCE_USERNAME=${PASSENGER_DB_USER}
+      - SPRING_DATASOURCE_PASSWORD=${PASSENGER_DB_PASSWORD}
+      - SERVER_PORT=9090
+      - SPRING_WEB_CORS_ALLOWED_ORIGINS=http://localhost:3000,http://frontend:80
+      - BOOKING_SERVICE_URL=http://booking-service:5000
+    networks:
+      - aerosmart-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/passenger/test"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      - booking-service
+
+  # Service Flight - COMPLÈTEMENT CORRIGÉ
+  flight-service:
+    build:
+      context: ./service-flight/FlightService
+      dockerfile: Dockerfile
+    container_name: aerosmart-flight
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_PROFILES_ACTIVE=production
+      - SPRING_DATASOURCE_URL=${FLIGHT_DB_URL}
+      - SPRING_DATASOURCE_USERNAME=${FLIGHT_DB_USER}
+      - SPRING_DATASOURCE_PASSWORD=${FLIGHT_DB_PASSWORD}
+      - SERVER_PORT=8081
+      - SPRING_WEB_CORS_ALLOWED_ORIGINS=http://localhost:3000,http://frontend:80
+    networks:
+      - aerosmart-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Frontend - MIS À JOUR
+  frontend:
+    build:
+      context: ./AeroSmart-Front-End
+      dockerfile: Dockerfile
+    container_name: aerosmart-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - REACT_APP_API_URL=http://localhost:5000/api
+      - REACT_APP_PASSENGER_API_URL=http://localhost:9090/passenger
+      - REACT_APP_FLIGHT_API_URL=http://localhost:8081/api
+      - REACT_APP_WEATHER_API_URL=http://localhost:8080/api
+    networks:
+      - aerosmart-network
+    restart: unless-stopped
+    depends_on:
+      - booking-service
+      - passenger-service
+      - flight-service
+      - weather-service
+
+networks:
+  aerosmart-network:
+    driver: bridge
